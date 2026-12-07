@@ -1,0 +1,456 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Git tag to release (e.g., v0.1.1). Leave blank to use the triggered ref."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  verify:
+    name: Verify Version & Run Checks
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+
+    steps:
+      - name: Resolve target ref
+        id: ref
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then
+            echo "target_ref=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "target_ref=${GITHUB_REF}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check out target ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.ref.outputs.target_ref }}
+
+      - name: Set up uv and Python 3.10
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.10"
+
+      - name: Install dependencies
+        run: uv sync --locked --all-extras
+
+      - name: Verify version consistency across tag and packaging files
+        id: meta
+        shell: bash
+        run: |
+          eval "$(uv run python - <<'PY'
+          import os, pathlib, re
+
+          init_text = pathlib.Path("src/sysmaint/__init__.py").read_text(encoding="utf-8")
+          init_ver = re.search(r'__version__\s*=\s*"([^"]+)"', init_text).group(1)
+
+          pyproj_text = pathlib.Path("pyproject.toml").read_text(encoding="utf-8")
+          pyproj_ver = re.search(r'^version\s*=\s*"([^"]+)"', pyproj_text, re.M).group(1)
+
+          iss_text = pathlib.Path("packaging/windows/sysmaint.iss").read_text(encoding="utf-8")
+          iss_ver = re.search(r'#define\s+MyAppVersion\s+"([^"]+)"', iss_text).group(1)
+
+          assert init_ver == pyproj_ver == iss_ver, (
+              f"Version mismatch: __init__.py={init_ver}, pyproject.toml={pyproj_ver}, sysmaint.iss={iss_ver}"
+          )
+
+          raw_ref = "${{ inputs.tag }}" or os.environ.get("GITHUB_REF_NAME", "")
+          if raw_ref.startswith("v"):
+              tag_ver = raw_ref[1:]
+              assert tag_ver == init_ver, f"Tag {raw_ref} does not match package version {init_ver}"
+              tag_name = raw_ref
+          else:
+              tag_name = f"v{init_ver}"
+
+          print(f"VER={init_ver}")
+          print(f"TAG={tag_name}")
+          PY
+          )"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Run Ruff lint
+        run: uv run ruff check src tests
+
+      - name: Run Pytest suite
+        run: uv run pytest -v
+
+  build-python:
+    name: Build Python Wheel & Sdist
+    needs: verify
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - name: Set up uv and Python 3.10
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.10"
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      - name: Upload Python distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-dist
+          retention-days: 7
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+
+  build-windows:
+    name: Build & Verify Windows Release Assets
+    needs: verify
+    runs-on: windows-latest
+    outputs:
+      exe_sha256: ${{ steps.hashes.outputs.exe_sha256 }}
+      zip_sha256: ${{ steps.hashes.outputs.zip_sha256 }}
+      setup_sha256: ${{ steps.hashes.outputs.setup_sha256 }}
+
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - name: Set up uv and Python 3.10
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.10"
+
+      - name: Install dependencies and PyInstaller
+        shell: pwsh
+        run: |
+          uv sync --locked --all-extras
+          uv pip install pyinstaller
+
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          $isccPaths = @(
+            (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source),
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) }
+
+          if (-not $isccPaths) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build Windows binary, portable zip, and setup installer
+        shell: pwsh
+        run: .\packaging\windows\build.ps1
+
+      - name: Smoke-test compiled binary (CLI & microservice)
+        shell: pwsh
+        run: |
+          .\dist\sysmaint.exe --json info | Select-Object -First 10
+
+          $proc = Start-Process -FilePath ".\dist\sysmaint.exe" -ArgumentList "serve --host 127.0.0.1 --port 18765" -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 3
+          try {
+            $resp = Invoke-WebRequest -Uri "http://127.0.0.1:18765/health" -UseBasicParsing -TimeoutSec 5
+            if ($resp.StatusCode -ne 200) {
+              throw "Unexpected /health status code: $($resp.StatusCode)"
+            }
+            Write-Host "Microservice /health OK:" $resp.Content
+          }
+          finally {
+            if ($proc -and -not $proc.HasExited) {
+              Stop-Process -Id $proc.Id -Force
+            }
+          }
+
+      - name: Compute SHA256 checksums
+        id: hashes
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.verify.outputs.version }}"
+          $exeHash = (Get-FileHash "dist\sysmaint.exe" -Algorithm SHA256).Hash
+          $zipHash = (Get-FileHash "dist\sysmaint-v$ver-windows-x64.zip" -Algorithm SHA256).Hash
+          $setupHash = (Get-FileHash "dist\SysMaint-Setup-v$ver.exe" -Algorithm SHA256).Hash
+
+          "exe_sha256=$exeHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "zip_sha256=$zipHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "setup_sha256=$setupHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Upload Windows release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-dist
+          retention-days: 7
+          path: |
+            dist/SysMaint-Setup-v${{ needs.verify.outputs.version }}.exe
+            dist/sysmaint.exe
+            dist/sysmaint-v${{ needs.verify.outputs.version }}-windows-x64.zip
+
+  github-release:
+    name: Publish GitHub Release
+    needs: [verify, build-python, build-windows]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Windows release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-dist
+          path: release-assets
+
+      - name: Generate Release Notes
+        shell: bash
+        run: |
+          VER="${{ needs.verify.outputs.version }}"
+          TAG="${{ needs.verify.outputs.tag }}"
+          cat <<EOF > release-notes.md
+          ### Release Artifacts (${TAG})
+
+          - **Windows Installer**: \`SysMaint-Setup-v${VER}.exe\`
+            - SHA256: \`${{ needs.build-windows.outputs.setup_sha256 }}\`
+          - **Standalone Binary / Portable**: \`sysmaint.exe\` / \`sysmaint-v${VER}-windows-x64.zip\`
+            - \`sysmaint.exe\` SHA256: \`${{ needs.build-windows.outputs.exe_sha256 }}\`
+            - \`sysmaint-v${VER}-windows-x64.zip\` SHA256: \`${{ needs.build-windows.outputs.zip_sha256 }}\`
+
+          ### Quick Install
+          - **PyPI (`pip` / `uv`)**: \`uv tool install sysmaint==${VER}\` or \`pip install sysmaint==${VER}\`
+          - **Windows Installer**: Download and run \`SysMaint-Setup-v${VER}.exe\`
+          - **Scoop**: \`scoop update sysmaint\`
+          - **Chocolatey**: \`choco upgrade sysmaint\`
+          - **Winget**: \`winget upgrade Kennny7.SysMaint\`
+          EOF
+
+      - name: Create or Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.verify.outputs.tag }}
+          name: SysMaint ${{ needs.verify.outputs.tag }}
+          body_path: release-notes.md
+          generate_release_notes: true
+          files: |
+            release-assets/SysMaint-Setup-v${{ needs.verify.outputs.version }}.exe
+            release-assets/sysmaint.exe
+            release-assets/sysmaint-v${{ needs.verify.outputs.version }}-windows-x64.zip
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: [verify, build-python, github-release]
+    if: ${{ vars.ENABLE_PYPI_PUBLISH == 'true' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/sysmaint
+
+    steps:
+      - name: Download Python distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: dist
+
+      - name: Set up uv (when publishing with API token)
+        if: ${{ secrets.PYPI_API_TOKEN != '' }}
+        uses: astral-sh/setup-uv@v5
+
+      - name: Publish to PyPI via API token
+        if: ${{ secrets.PYPI_API_TOKEN != '' }}
+        env:
+          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: uv publish dist/*.whl dist/*.tar.gz
+
+      - name: Publish to PyPI via Trusted Publishing (OIDC)
+        if: ${{ secrets.PYPI_API_TOKEN == '' }}
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+  update-scoop:
+    name: Update Scoop Bucket (Kennny7/scoop-kennny7)
+    needs: [verify, build-windows, github-release]
+    if: ${{ vars.ENABLE_SCOOP_AUTOUPDATE == 'true' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Skip if SCOOP_BUCKET_TOKEN is not configured
+        if: ${{ secrets.SCOOP_BUCKET_TOKEN == '' }}
+        shell: bash
+        run: echo "SCOOP_BUCKET_TOKEN secret is not set yet; skipping Scoop bucket update."
+
+      - name: Check out Scoop bucket
+        if: ${{ secrets.SCOOP_BUCKET_TOKEN != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: Kennny7/scoop-kennny7
+          token: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+          path: scoop-kennny7
+
+      - name: Update bucket/sysmaint.json and push
+        if: ${{ secrets.SCOOP_BUCKET_TOKEN != '' }}
+        shell: bash
+        run: |
+          VER="${{ needs.verify.outputs.version }}"
+          TAG="${{ needs.verify.outputs.tag }}"
+          ZIP_SHA="${{ needs.build-windows.outputs.zip_sha256 }}"
+          python3 - <<PY
+          import json, pathlib
+          p = pathlib.Path("scoop-kennny7/bucket/sysmaint.json")
+          data = json.loads(p.read_text(encoding="utf-8"))
+          data["version"] = "${VER}"
+          data["architecture"]["64bit"]["url"] = (
+              f"https://github.com/Kennny7/sysmaint/releases/download/${TAG}/sysmaint-${TAG}-windows-x64.zip"
+          )
+          data["architecture"]["64bit"]["hash"] = "${ZIP_SHA}"
+          p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+          PY
+          cd scoop-kennny7
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet; then
+            git add bucket/sysmaint.json
+            git commit -m "sysmaint: update to ${VER}"
+            git push
+          fi
+
+  publish-chocolatey:
+    name: Publish to Chocolatey
+    needs: [verify, build-windows, github-release]
+    if: ${{ vars.ENABLE_CHOCO_PUBLISH == 'true' }}
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - name: Build and push Chocolatey .nupkg
+        shell: pwsh
+        env:
+          CHOCO_API_KEY: ${{ secrets.CHOCO_API_KEY }}
+        run: |
+          if (-not $env:CHOCO_API_KEY) {
+            throw "CHOCO_API_KEY secret is not configured."
+          }
+
+          $ver = "${{ needs.verify.outputs.version }}"
+          $tag = "${{ needs.verify.outputs.tag }}"
+          $zipSha = "${{ needs.build-windows.outputs.zip_sha256 }}"
+          $zipName = "sysmaint-$tag-windows-x64.zip"
+          $zipUrl = "https://github.com/Kennny7/sysmaint/releases/download/$tag/$zipName"
+
+          $pkgDir = Join-Path $env:RUNNER_TEMP "choco-sysmaint"
+          $toolsDir = Join-Path $pkgDir "tools"
+          New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
+
+          @"
+          <?xml version="1.0" encoding="utf-8"?>
+          <package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+            <metadata>
+              <id>sysmaint</id>
+              <version>$ver</version>
+              <title>SysMaint (Kennny7 Microservices)</title>
+              <authors>Kennny7</authors>
+              <projectUrl>https://github.com/Kennny7/sysmaint</projectUrl>
+              <licenseUrl>https://github.com/Kennny7/sysmaint/blob/main/LICENSE.md</licenseUrl>
+              <requireLicenseAcceptance>false</requireLicenseAcceptance>
+              <tags>sysmaint maintenance recovery security ollama microservice cli tui</tags>
+              <summary>System maintenance, security, data recovery, and optional local AI guard.</summary>
+              <description>Cross-platform system maintenance, malware scanning, data recovery, and optional local Ollama AI guard microservice by Kennny7 Microservices.</description>
+            </metadata>
+            <files>
+              <file src="tools\**" target="tools" />
+            </files>
+          </package>
+          "@ | Set-Content -Path (Join-Path $pkgDir "sysmaint.nuspec") -Encoding utf8
+
+          @"
+          `$ErrorActionPreference = 'Stop'
+          `$packageArgs = @{
+            packageName    = 'sysmaint'
+            unzipLocation  = "`$(Split-Path -parent `$MyInvocation.MyCommand.Definition)"
+            url64bit       = '$zipUrl'
+            checksum64     = '$zipSha'
+            checksumType64 = 'sha256'
+          }
+          Install-ChocolateyZipPackage @packageArgs
+          "@ | Set-Content -Path (Join-Path $toolsDir "chocolateyinstall.ps1") -Encoding utf8
+
+          $licenseBody = Get-Content -Path "LICENSE.md" -Raw
+          "From: https://github.com/Kennny7/sysmaint/blob/main/LICENSE.md`r`n`r`n$licenseBody" |
+            Set-Content -Path (Join-Path $toolsDir "LICENSE.txt") -Encoding utf8
+
+          @"
+          VERIFICATION
+          Verification is intended to assist the Chocolatey moderators and community
+          in verifying that this package's contents are trustworthy.
+
+          1. Download the official release archive from GitHub:
+             $zipUrl
+
+          2. Compute the SHA256 checksum of the downloaded file (e.g., via PowerShell):
+             Get-FileHash $zipName -Algorithm SHA256
+
+          3. Confirm that the hash matches the checksum in chocolateyInstall.ps1:
+             $zipSha
+
+          License: MIT (https://github.com/Kennny7/sysmaint/blob/main/LICENSE.md)
+          "@ | Set-Content -Path (Join-Path $toolsDir "VERIFICATION.txt") -Encoding utf8
+
+          Push-Location $pkgDir
+          try {
+            choco pack
+            choco push "sysmaint.$ver.nupkg" --source https://push.chocolatey.org/ --api-key $env:CHOCO_API_KEY
+          }
+          finally {
+            Pop-Location
+          }
+
+  release-summary:
+    name: Release Summary
+    needs: [verify, build-windows, github-release, publish-pypi, update-scoop, publish-chocolatey]
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Write downstream package manager summary
+        shell: bash
+        run: |
+          VER="${{ needs.verify.outputs.version }}"
+          TAG="${{ needs.verify.outputs.tag }}"
+          {
+            echo "## SysMaint ${TAG} Release Summary"
+            echo ""
+            echo "| Asset | SHA256 |"
+            echo "| :--- | :--- |"
+            echo "| \`SysMaint-Setup-v${VER}.exe\` | \`${{ needs.build-windows.outputs.setup_sha256 }}\` |"
+            echo "| \`sysmaint.exe\` | \`${{ needs.build-windows.outputs.exe_sha256 }}\` |"
+            echo "| \`sysmaint-v${VER}-windows-x64.zip\` | \`${{ needs.build-windows.outputs.zip_sha256 }}\` |"
+            echo ""
+            echo "### Job Status"
+            echo "- GitHub Release: \`${{ needs.github-release.result }}\`"
+            echo "- PyPI Publish: \`${{ needs.publish-pypi.result }}\`"
+            echo "- Scoop Autoupdate: \`${{ needs.update-scoop.result }}\`"
+            echo "- Chocolatey Publish: \`${{ needs.publish-chocolatey.result }}\`"
+            echo ""
+            echo "### Winget Submission Command"
+            echo "\`\`\`powershell"
+            echo "wingetcreate update Kennny7.SysMaint --version ${VER} --urls https://github.com/Kennny7/sysmaint/releases/download/${TAG}/SysMaint-Setup-v${VER}.exe --submit"
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"

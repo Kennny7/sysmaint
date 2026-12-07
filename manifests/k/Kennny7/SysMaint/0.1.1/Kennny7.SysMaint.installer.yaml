@@ -1,0 +1,12 @@
+# Created using wingetcreate 1.28.1.0
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
+PackageIdentifier: Kennny7.SysMaint
+PackageVersion: 0.1.1
+InstallerType: inno
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/Kennny7/sysmaint/releases/download/v0.1.1/SysMaint-Setup-v0.1.1.exe
+  InstallerSha256: CEBA1779F04E7D85F515F5D9CB19DF56DD2226C4E5FA9751AE0D0380D699612B
+ManifestType: installer
+ManifestVersion: 1.28.0

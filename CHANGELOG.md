@@ -3,6 +3,15 @@
 All notable changes to **SysMaint** by **Kennny7 Microservices** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - Sentinel Microservice (2026-12-07)
+
+### Fixed
+- **Standalone Windows Binary Entry Point (`sysmaint.exe`)**: Switched `src/sysmaint/__main__.py` from a relative import (`from .cli import main`) to an absolute import (`from sysmaint.cli import main`) with `multiprocessing.freeze_support()`, and configured PyInstaller builds with `--paths src` so standalone executables (Inno Setup, Scoop, Chocolatey, Winget) no longer crash with `ImportError: attempted relative import with no known parent package`.
+- **Frozen Scheduler Command**: Updated `sysmaint.modules.scheduler.install_schedule()` to invoke the executable directly when running inside a frozen PyInstaller binary instead of passing `-m sysmaint`.
+
+### Added
+- Reproducible Windows release build script (`packaging/windows/build.ps1`) that compiles `sysmaint.exe`, verifies `--version` and `--help`, generates the portable `.zip`, and builds the Inno Setup installer.
+
 ## [0.1.0] - Sentinel Microservice (2026-11-25)
 
 ### Added

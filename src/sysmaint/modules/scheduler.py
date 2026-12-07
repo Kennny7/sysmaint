@@ -61,7 +61,10 @@ def install_schedule(
     """
     system = platform.system().lower()
     py_exec = sys.executable
-    maint_cmd = f'"{py_exec}" -m sysmaint {command_flag} --yes'
+    if getattr(sys, "frozen", False):
+        maint_cmd = f'"{py_exec}" {command_flag} --yes'
+    else:
+        maint_cmd = f'"{py_exec}" -m sysmaint {command_flag} --yes'
 
     logger.info("Installing maintenance schedule (%s at %s)", interval, time_str)
 

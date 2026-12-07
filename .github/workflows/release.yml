@@ -267,18 +267,30 @@ jobs:
           name: python-dist
           path: dist
 
+      - name: Check PyPI auth mode
+        id: auth
+        shell: bash
+        env:
+          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          if [ -n "$PYPI_API_TOKEN" ]; then
+            echo "has_token=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_token=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Set up uv (when publishing with API token)
-        if: ${{ secrets.PYPI_API_TOKEN != '' }}
+        if: steps.auth.outputs.has_token == 'true'
         uses: astral-sh/setup-uv@v5
 
       - name: Publish to PyPI via API token
-        if: ${{ secrets.PYPI_API_TOKEN != '' }}
+        if: steps.auth.outputs.has_token == 'true'
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
         run: uv publish dist/*.whl dist/*.tar.gz
 
       - name: Publish to PyPI via Trusted Publishing (OIDC)
-        if: ${{ secrets.PYPI_API_TOKEN == '' }}
+        if: steps.auth.outputs.has_token == 'false'
         uses: pypa/gh-action-pypi-publish@release/v1
 
   update-scoop:
@@ -288,13 +300,21 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Skip if SCOOP_BUCKET_TOKEN is not configured
-        if: ${{ secrets.SCOOP_BUCKET_TOKEN == '' }}
+      - name: Check SCOOP_BUCKET_TOKEN availability
+        id: token
         shell: bash
-        run: echo "SCOOP_BUCKET_TOKEN secret is not set yet; skipping Scoop bucket update."
+        env:
+          SCOOP_BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+        run: |
+          if [ -n "$SCOOP_BUCKET_TOKEN" ]; then
+            echo "has_token=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_token=false" >> "$GITHUB_OUTPUT"
+            echo "SCOOP_BUCKET_TOKEN secret is not set yet; skipping Scoop bucket update."
+          fi
 
       - name: Check out Scoop bucket
-        if: ${{ secrets.SCOOP_BUCKET_TOKEN != '' }}
+        if: steps.token.outputs.has_token == 'true'
         uses: actions/checkout@v4
         with:
           repository: Kennny7/scoop-kennny7
@@ -302,7 +322,7 @@ jobs:
           path: scoop-kennny7
 
       - name: Update bucket/sysmaint.json and push
-        if: ${{ secrets.SCOOP_BUCKET_TOKEN != '' }}
+        if: steps.token.outputs.has_token == 'true'
         shell: bash
         run: |
           VER="${{ needs.verify.outputs.version }}"

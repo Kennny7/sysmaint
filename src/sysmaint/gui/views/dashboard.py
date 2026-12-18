@@ -10,8 +10,8 @@ import customtkinter as ctk
 from ...config import SysMaintConfig
 from ...modules.optimizer import run_auto_fix, run_smart_scan
 from ...modules.sysinfo import get_system_specs
-from ...theme import ACCENT_CYAN, ACCENT_EMERALD, ACCENT_INDIGO, DARK_BG_CARD, DARK_BORDER
 from ..components.cards import HealthScoreCard, MetricCard, SectionHeader
+from ..theme import ACCENT_CYAN, ACCENT_EMERALD, ACCENT_INDIGO, DARK_BG_CARD, DARK_BORDER
 
 
 class DashboardView(ctk.CTkScrollableFrame):
@@ -156,12 +156,17 @@ class DashboardView(ctk.CTkScrollableFrame):
             disk_txt = specs.get('storage', {}).get('total_formatted', '--')
             disk_sub = f"Used: {specs.get('storage', {}).get('used_formatted', '--')}"
 
-            self.after(0, lambda: self._apply_specs(os_txt, host_txt, cpu_model, uptime_txt, cpu_usage, cores_txt, mem_usage, mem_sub, disk_txt, disk_sub))
+            try:
+                self.after(0, lambda: self._apply_specs(os_txt, host_txt, cpu_model, uptime_txt, cpu_usage, cores_txt, mem_usage, mem_sub, disk_txt, disk_sub))
+            except RuntimeError:
+                pass
         except Exception as exc:
             if self.log_callback:
                 self.log_callback(f"Failed to refresh specs: {exc}")
 
     def _apply_specs(self, os_txt, host_txt, cpu_model, uptime_txt, cpu_usage, cores_txt, mem_usage, mem_sub, disk_txt, disk_sub):
+        if not self.winfo_exists():
+            return
         self.lbl_os.configure(text=f"OS: {os_txt}")
         self.lbl_host.configure(text=host_txt)
         self.lbl_cpu_model.configure(text=cpu_model)

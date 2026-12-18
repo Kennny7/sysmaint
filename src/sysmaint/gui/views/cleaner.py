@@ -9,8 +9,8 @@ import customtkinter as ctk
 
 from ...config import SysMaintConfig
 from ...modules.cleaner import clean_junk, scan_junk
-from ...theme import ACCENT_CYAN, ACCENT_EMERALD, DARK_BG_CARD, DARK_BORDER
 from ..components.cards import MetricCard, SectionHeader
+from ..theme import ACCENT_CYAN, ACCENT_EMERALD, DARK_BG_CARD, DARK_BORDER
 
 
 class CleanerView(ctk.CTkScrollableFrame):

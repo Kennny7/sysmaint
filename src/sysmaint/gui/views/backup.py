@@ -10,8 +10,8 @@ import customtkinter as ctk
 from ...config import SysMaintConfig
 from ...modules.backup import create_backup
 from ...modules.restore import launch_system_recovery, list_available_backups
-from ...theme import ACCENT_CYAN, ACCENT_EMERALD, DARK_BG_CARD, DARK_BORDER
 from ..components.cards import MetricCard, SectionHeader
+from ..theme import ACCENT_CYAN, ACCENT_EMERALD, DARK_BG_CARD, DARK_BORDER
 
 
 class BackupView(ctk.CTkScrollableFrame):

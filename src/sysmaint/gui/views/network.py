@@ -13,8 +13,8 @@ from ...modules.network import (
     get_network_interfaces,
     test_connectivity,
 )
-from ...theme import ACCENT_CYAN, ACCENT_EMERALD, DARK_BG_CARD, DARK_BORDER
 from ..components.cards import MetricCard, SectionHeader
+from ..theme import ACCENT_CYAN, ACCENT_EMERALD, DARK_BG_CARD, DARK_BORDER
 
 
 class NetworkView(ctk.CTkScrollableFrame):

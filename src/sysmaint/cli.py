@@ -309,7 +309,17 @@ def cmd_serve(args: argparse.Namespace, config: SysMaintConfig) -> dict[str, Any
 
 def cmd_gui(args: argparse.Namespace, config: SysMaintConfig) -> dict[str, Any]:
     """Launch the modern graphical user interface."""
-    from .gui.app import SysMaintApp
+    try:
+        from .gui.app import SysMaintApp
+    except ImportError as exc:
+        if getattr(exc, "name", None) in {"customtkinter", "darkdetect", "tkinter"}:
+            return {
+                "error": (
+                    "GUI dependencies are not installed. "
+                    "Install with `pip install 'sysmaint[gui]'` or `uv sync --all-extras`."
+                )
+            }
+        raise
     app = SysMaintApp(config=config)
     app.mainloop()
     return {"status": "GUI Closed"}

@@ -12,8 +12,8 @@ from ...modules.disk import check_disk, get_disk_partitions
 from ...modules.drivers import check_drivers
 from ...modules.memory import check_memory, optimize_memory
 from ...modules.services import control_service, list_services
-from ...theme import ACCENT_CYAN, ACCENT_EMERALD, ACCENT_ROSE, DARK_BG_CARD, DARK_BORDER
 from ..components.cards import SectionHeader
+from ..theme import ACCENT_CYAN, ACCENT_EMERALD, ACCENT_ROSE, DARK_BG_CARD, DARK_BORDER
 
 
 class DiagnosticsView(ctk.CTkFrame):

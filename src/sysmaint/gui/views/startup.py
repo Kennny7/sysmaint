@@ -8,8 +8,8 @@ import customtkinter as ctk
 
 from ...config import SysMaintConfig
 from ...modules.startup import list_startup_items, toggle_startup_item
-from ...theme import ACCENT_CYAN, ACCENT_EMERALD, ACCENT_ROSE, DARK_BG_CARD, DARK_BORDER
 from ..components.cards import MetricCard, SectionHeader
+from ..theme import ACCENT_CYAN, ACCENT_EMERALD, ACCENT_ROSE, DARK_BG_CARD, DARK_BORDER
 
 
 class StartupView(ctk.CTkScrollableFrame):

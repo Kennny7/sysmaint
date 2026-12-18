@@ -14,8 +14,8 @@ from ...modules.report import build_report, generate_html_report
 from ...modules.scheduler import get_schedule_status, install_schedule, remove_schedule
 from ...modules.security import audit_security_posture
 from ...modules.sysinfo import get_system_specs
-from ...theme import ACCENT_CYAN, ACCENT_EMERALD, DARK_BG_CARD, DARK_BORDER
 from ..components.cards import SectionHeader
+from ..theme import ACCENT_CYAN, ACCENT_EMERALD, DARK_BG_CARD, DARK_BORDER
 
 
 class SettingsView(ctk.CTkScrollableFrame):

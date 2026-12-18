@@ -151,7 +151,11 @@ class SysMaintApp(ctk.CTk):
 
     def log(self, message: str):
         """Append log message to bottom console safely across threads."""
-        self.after(0, lambda: self.console.write_line(f"[*] {message}"))
+        try:
+            self.after(0, lambda: self.console.write_line(f"[*] {message}"))
+        except RuntimeError:
+            # Ignore log calls from background threads after mainloop exits.
+            pass
 
     def show_view(self, view_id: str):
         """Display the selected view and update sidebar button highlights."""

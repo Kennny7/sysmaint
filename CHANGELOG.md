@@ -3,6 +3,15 @@
 All notable changes to **SysMaint** by **Kennny7 Microservices** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] - Sentinel Microservice (2026-12-18)
+
+### Fixed
+- **CustomTkinter Desktop GUI (`sysmaint gui` / `sysmaint-gui`)**: Fixed broken 3-level relative imports (`from ...theme` → `from ..theme`) across all 10 view modules in `src/sysmaint/gui/views/` that caused `ModuleNotFoundError: No module named 'sysmaint.theme'` on launch.
+- **GUI Shutdown & Optional Dependency Handling**: Guarded background `after()` callbacks in `SysMaintApp.log()` and `DashboardView.refresh_specs()` against `RuntimeError` during rapid window close, and added a clear error message in `cmd_gui()` when optional `sysmaint[gui]` dependencies are not installed.
+
+### Added
+- Automated GUI submodule import and optional-dependency tests in `tests/test_gui.py`.
+
 ## [0.1.1] - Sentinel Microservice (2026-12-07)
 
 ### Fixed
